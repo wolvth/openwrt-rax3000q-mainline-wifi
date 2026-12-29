@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       openwrt_ref:
-        description: 'OpenWrt commit (blank = follow current official snapshots buildinfo)'
+        description: 'Optional commit SHA (leave BLANK to follow official snapshots; do NOT enter "openwrt_ref")'
         required: false
         default: ''
 
@@ -38,16 +38,33 @@ jobs:
 
       - name: Clone OpenWrt at the matching commit
         run: |
-          REF="${{ github.event.inputs.openwrt_ref }}"
-          if [ -z "$REF" ]; then
+          set -e
+          INPUT_REF="${{ github.event.inputs.openwrt_ref }}"
+          if [[ "$INPUT_REF" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            REF="$INPUT_REF"
+            echo "Using user-specified commit: $REF"
+          else
+            if [ -n "$INPUT_REF" ]; then
+              echo "WARNING: ignoring invalid openwrt_ref '$INPUT_REF' (expected a hex commit SHA)"
+            fi
             REF="$(sed -n 's/^r[0-9]*-//p' version.buildinfo)"
+            echo "Using official snapshot commit: $REF"
           fi
-          echo "Using OpenWrt commit: $REF"
+          # git fetch does not accept abbreviated SHAs as remote refs;
+          # resolve to the full 40-char SHA via the GitHub API first.
+          FULL_SHA="$(curl -fsSL -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/openwrt/openwrt/commits/${REF}" \
+            | python3 -c 'import sys, json; print(json.load(sys.stdin)["sha"])')"
+          echo "Resolved full SHA: $FULL_SHA"
           git clone --depth 1 https://github.com/openwrt/openwrt.git openwrt
           cd openwrt
-          git fetch --depth 1 origin "$REF"
-          git checkout FETCH_HEAD
-          echo "OPENWRT_REF=$REF" >> "$GITHUB_ENV"
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if [ "$HEAD_SHA" != "$FULL_SHA" ]; then
+            git fetch --depth 1 origin "$FULL_SHA"
+            git checkout FETCH_HEAD
+          fi
+          echo "Checked out: $(git rev-parse HEAD)"
+          echo "OPENWRT_REF=$FULL_SHA" >> "$GITHUB_ENV"
 
       - name: Pin feeds to official snapshot commits
         run: |
