@@ -1,6 +1,6 @@
 # OpenWrt mainline + WiFi for CMCC RAX3000Q / RAX3000QY
 
-基于 **OpenWrt 官方主线**（`openwrt/openwrt`，qualcommax/ipq50xx）构建，只改 DTS 开启双频 WiFi，**内核 `.config.set` 与官方 snapshots 完全一致**，所以 can 直接使用官方 `apk` 源（含官方按 vermagic 分目录的 kmod 源）。
+基于 **OpenWrt 官方主线**（`openwrt/openwrt`，qualcommax/ipq50xx）构建，只改 DTS 开启双频 WiFi，**内核 `.config.set` 与官方 snapshots 完全一致**，所以可直接使用官方 `apk` 源（含官方按 vermagic 分目录的 kmod 源）。
 
 ## 为什么能沿用官方 kmod 源（25.12+ apk）
 
@@ -40,10 +40,20 @@ GitHub Actions 手动触发 `Build OpenWrt mainline for CMCC RAX3000Q (WiFi enab
 
 保持原厂 U-Boot / MIBIB / ART，不换引导链。PC 设 `192.168.10.19/24`，TFTP 根目录放 `factory.ubi`，串口 115200n8 进 `IPQ5018#`：
 
+推荐直接用原厂 `flash rootfs`（自动擦 48 MiB 活动槽并按文件大小写入）：
+
+```
+tftpboot 0x44000000 <factory.ubi>
+flash rootfs
+reset
+```
+
+或等价的分步写法（**`0x1140000` 只是 Quens 镜像的大小，务必换成`tftpboot` 输出的 `Bytes transferred = ... (... hex)` 中的实际十六进制值**）：
+
 ```
 tftpboot 0x44000000 <factory.ubi>
 nand erase 0x900000 0x3000000
-nand write 0x44000000 0x900000 0x1140000
+nand write 0x44000000 0x900000 <实际文件大小的十六进制>
 reset
 ```
 
