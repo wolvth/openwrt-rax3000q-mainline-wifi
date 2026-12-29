@@ -1,0 +1,109 @@
+name: Build OpenWrt mainline for CMCC RAX3000Q (WiFi enabled)
+
+on:
+  workflow_dispatch:
+    inputs:
+      openwrt_ref:
+        description: 'OpenWrt commit (blank = follow current official snapshots buildinfo)'
+        required: false
+        default: ''
+
+env:
+  SNAPSHOT_BASE: https://downloads.openwrt.org/snapshots/targets/qualcommax/ipq50xx
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout build recipe
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install ack antlr3 asciidoc autoconf automake autopoint binutils bison \
+            build-essential bzip2 ccache clang cmake cpio curl device-tree-compiler ecj flex gawk \
+            gettext git gnutls-dev gperf haveged help2man intltool libelf-dev libtool llvm lrzsz \
+            mkisofs nano ninja-build pkgconf python3 python3-ply python3-pip python3-pyelftools \
+            python3-setuptools qemu-utils rsync scons squashfs-tools swig unzip vim wget xxd zlib1g-dev file
+
+      - name: Fetch official snapshot buildinfo
+        run: |
+          curl -fsSL "$SNAPSHOT_BASE/version.buildinfo" -o version.buildinfo
+          curl -fsSL "$SNAPSHOT_BASE/config.buildinfo" -o config.buildinfo
+          curl -fsSL "$SNAPSHOT_BASE/feeds.buildinfo" -o feeds.buildinfo
+          echo "OFFICIAL_VERSION=$(cat version.buildinfo)" >> "$GITHUB_ENV"
+          cat version.buildinfo
+          cat feeds.buildinfo
+
+      - name: Clone OpenWrt at the matching commit
+        run: |
+          REF="${{ github.event.inputs.openwrt_ref }}"
+          if [ -z "$REF" ]; then
+            REF="$(sed -n 's/^r[0-9]*-//p' version.buildinfo)"
+          fi
+          echo "Using OpenWrt commit: $REF"
+          git clone --depth 1 https://github.com/openwrt/openwrt.git openwrt
+          cd openwrt
+          git fetch --depth 1 origin "$REF"
+          git checkout FETCH_HEAD
+          echo "OPENWRT_REF=$REF" >> "$GITHUB_ENV"
+
+      - name: Pin feeds to official snapshot commits
+        run: |
+          cp "$GITHUB_WORKSPACE/feeds.buildinfo" openwrt/feeds.conf.default
+          cat openwrt/feeds.conf.default
+          cd openwrt
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply WiFi enablement patch and stock BDF
+        run: |
+          cd openwrt
+          "$GITHUB_WORKSPACE/diy.sh"
+
+      - name: Prepare .config (official kernel config + minimal additions)
+        run: |
+          cd openwrt
+          grep -v -E '^CONFIG_TARGET_(MULTI_PROFILE|PROFILE|DEVICE_)' \
+            "$GITHUB_WORKSPACE/config.buildinfo" > .config
+          cat "$GITHUB_WORKSPACE/config.seed" >> .config
+          make defconfig
+          echo '--- key config ---'
+          grep -E '^CONFIG_TARGET_(PROFILE|DEVICE_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q)' .config
+          grep -E '^CONFIG_PACKAGE_(luci|zram-swap|ath11k-firmware|ipq-wifi)' .config || true
+
+      - name: Download sources
+        run: |
+          cd openwrt
+          make download -j8
+          find dl -size -1024c -delete
+
+      - name: Compile
+        run: |
+          cd openwrt
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Verify kmod vermagic against official snapshots
+        run: |
+          set -e
+          IPK=$(ls openwrt/bin/targets/qualcommax/ipq50xx/packages/kmod-ath11k_*.ipk | head -1)
+          VERMAGIC=$(basename "$IPK" | sed -E 's/^kmod-ath11k_([^_]+)_.*/\1/')
+          echo "Built kmod vermagic: $VERMAGIC"
+          curl -fsSL "$SNAPSHOT_BASE/kmods/$VERMAGIC/" -o /tmp/kmods.html
+          if grep -q 'kmod-ath11k' /tmp/kmods.html; then
+            echo "OK: vermagic matches official snapshots kmods feed"
+          else
+            echo "ERROR: vermagic mismatch - built kmods will NOT install from official feed" >&2
+            exit 1
+          fi
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-rax3000q-mainline-wifi-${{ env.OPENWRT_REF }}
+          path: |
+            openwrt/bin/targets/qualcommax/ipq50xx/*.ubi
+            openwrt/bin/targets/qualcommax/ipq50xx/*sysupgrade.bin
+            openwrt/bin/targets/qualcommax/ipq50xx/sha256sums
+            openwrt/bin/targets/qualcommax/ipq50xx/config.buildinfo

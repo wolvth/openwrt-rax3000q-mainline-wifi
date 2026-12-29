@@ -1,0 +1,12 @@
+# Added on top of the official snapshots config.buildinfo.
+# Only device packages and userspace packages are added here; kernel
+# config options are intentionally untouched so the resulting kmod
+# vermagic stays identical to the official OpenWrt snapshots feed.
+
+CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q=y
+CONFIG_TARGET_PROFILE="DEVICE_cmcc_rax3000q"
+CONFIG_TARGET_DEVICE_PACKAGES_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q="ath11k-firmware-ipq5018-qcn6122 ipq-wifi-cmcc_rax3000q"
+
+CONFIG_PACKAGE_luci=y
+CONFIG_LUCI_LANG_zh_Hans=y
+CONFIG_PACKAGE_zram-swap=y
