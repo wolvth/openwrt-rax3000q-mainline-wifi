@@ -76,7 +76,7 @@ jobs:
       - name: Apply WiFi enablement patch and stock BDF
         run: |
           cd openwrt
-          "$GITHUB_WORKSPACE/diy.sh"
+          bash "$GITHUB_WORKSPACE/diy.sh"
 
       - name: Prepare .config (official kernel config + device selection only)
         run: |
