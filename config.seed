@@ -6,10 +6,8 @@
 # removing packages would diverge from the official kmods repository and break
 # `apk add kmod-*` from the official feed (25.12+ apk strict vermagic dirs).
 #
-# Only the device selection is narrowed to cmcc_rax3000q. These TARGET_*
-# symbols are build-system variables, not Linux kernel config symbols, so the
-# resulting vermagic stays identical to the official build.
-CONFIG_TARGET_MULTI_PROFILE=n
-CONFIG_TARGET_ALL_PROFILES=n
-CONFIG_TARGET_PROFILE="DEVICE_cmcc_rax3000q"
-CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q=y
+# Device selection is narrowed in build.yml by removing other devices'
+# CONFIG_TARGET_DEVICE_* lines from the official config.buildinfo, keeping
+# CONFIG_TARGET_MULTI_PROFILE=y, CONFIG_TARGET_ALL_PROFILES=y and
+# CONFIG_BUILDBOT=y verbatim. Those TARGET_* symbols are build-system
+# variables, not Linux kernel config symbols, so vermagic is unchanged.

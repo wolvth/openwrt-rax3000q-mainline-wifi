@@ -81,10 +81,24 @@ jobs:
       - name: Prepare .config (official kernel config + device selection only)
         run: |
           cd openwrt
-          # Keep ALL official CONFIG_PACKAGE_* lines and CONFIG_BUILDBOT=y untouched.
-          # Only narrow the device selection to cmcc_rax3000q.
-          grep -v -E '^CONFIG_TARGET_(MULTI_PROFILE|ALL_PROFILES|PROFILE|DEVICE_)' \
-            "$GITHUB_WORKSPACE/config.buildinfo" > .config
+          # Keep ALL official CONFIG_PACKAGE_* lines, CONFIG_BUILDBOT=y,
+          # CONFIG_TARGET_MULTI_PROFILE=y and CONFIG_TARGET_ALL_PROFILES=y
+          # verbatim. Only drop other devices' selection lines so a single
+          # device image is built while .config.set / vermagic stay identical.
+          python3 - <<'PY'
+          import os
+          keep = 'CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q'
+          src = os.path.join(os.environ['GITHUB_WORKSPACE'], 'config.buildinfo')
+          out = []
+          for line in open(src).read().splitlines():
+              if line.startswith('CONFIG_TARGET_DEVICE_') and not line.startswith(keep + '='):
+                  name = line.split('=', 1)[0]
+                  out.append('# ' + name + ' is not set')
+              else:
+                  out.append(line)
+          with open('.config', 'w') as f:
+              f.write('\n'.join(out) + '\n')
+          PY
           cat "$GITHUB_WORKSPACE/config.seed" >> .config
           make defconfig
           echo '--- key config ---'
