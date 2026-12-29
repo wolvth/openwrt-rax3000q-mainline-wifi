@@ -52,7 +52,6 @@ jobs:
       - name: Pin feeds to official snapshot commits
         run: |
           cp "$GITHUB_WORKSPACE/feeds.buildinfo" openwrt/feeds.conf.default
-          cat openwrt/feeds.conf.default
           cd openwrt
           ./scripts/feeds update -a
           ./scripts/feeds install -a
@@ -62,16 +61,18 @@ jobs:
           cd openwrt
           "$GITHUB_WORKSPACE/diy.sh"
 
-      - name: Prepare .config (official kernel config + minimal additions)
+      - name: Prepare .config (official kernel config + device selection only)
         run: |
           cd openwrt
-          grep -v -E '^CONFIG_TARGET_(MULTI_PROFILE|PROFILE|DEVICE_)' \
+          # Keep ALL official CONFIG_PACKAGE_* lines and CONFIG_BUILDBOT=y untouched.
+          # Only narrow the device selection to cmcc_rax3000q.
+          grep -v -E '^CONFIG_TARGET_(MULTI_PROFILE|ALL_PROFILES|PROFILE|DEVICE_)' \
             "$GITHUB_WORKSPACE/config.buildinfo" > .config
           cat "$GITHUB_WORKSPACE/config.seed" >> .config
           make defconfig
           echo '--- key config ---'
-          grep -E '^CONFIG_TARGET_(PROFILE|DEVICE_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q)' .config
-          grep -E '^CONFIG_PACKAGE_(luci|zram-swap|ath11k-firmware|ipq-wifi)' .config || true
+          grep -E '^CONFIG_(BUILDBOT|TARGET_PROFILE|TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q)' .config
+          grep '^CONFIG_PACKAGE_' .config
 
       - name: Download sources
         run: |
@@ -84,17 +85,19 @@ jobs:
           cd openwrt
           make -j$(nproc) || make -j1 V=s
 
-      - name: Verify kmod vermagic against official snapshots
+      - name: Verify vermagic matches official kmods feed
         run: |
           set -e
-          IPK=$(ls openwrt/bin/targets/qualcommax/ipq50xx/packages/kmod-ath11k_*.ipk | head -1)
-          VERMAGIC=$(basename "$IPK" | sed -E 's/^kmod-ath11k_([^_]+)_.*/\1/')
-          echo "Built kmod vermagic: $VERMAGIC"
-          curl -fsSL "$SNAPSHOT_BASE/kmods/$VERMAGIC/" -o /tmp/kmods.html
-          if grep -q 'kmod-ath11k' /tmp/kmods.html; then
-            echo "OK: vermagic matches official snapshots kmods feed"
+          VERMAGIC=$(find openwrt/build_dir -path '*/linux-qualcommax_ipq50xx/linux-*/.vermagic' -exec cat {} \; | head -1)
+          [ -n "$VERMAGIC" ] || { echo "ERROR: .vermagic not found" >&2; exit 1; }
+          echo "Built vermagic: $VERMAGIC"
+          echo '--- official kmods directories ---'
+          curl -fsSL "$SNAPSHOT_BASE/kmods/" -o /tmp/kmods.html
+          grep -oE '[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-[0-9a-f]{32}/' /tmp/kmods.html | tail -10
+          if grep -qE -- "-${VERMAGIC}/" /tmp/kmods.html; then
+            echo "OK: vermagic $VERMAGIC exists in official snapshots kmods feed"
           else
-            echo "ERROR: vermagic mismatch - built kmods will NOT install from official feed" >&2
+            echo "ERROR: vermagic $VERMAGIC NOT in official kmods feed - official kmod packages will not install" >&2
             exit 1
           fi
 

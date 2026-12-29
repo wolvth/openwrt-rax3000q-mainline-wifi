@@ -1,35 +1,44 @@
 # OpenWrt mainline + WiFi for CMCC RAX3000Q / RAX3000QY
 
-基于 **OpenWrt 官方主线**（`openwrt/openwrt`，qualcommax/ipq50xx）构建，仅做最小改动开启双频 WiFi，**保持内核配置与官方 snapshots 完全一致**，因此编译产物可直接使用官方 `apk` 软件源（含官方 kmod 源）。
+基于 **OpenWrt 官方主线**（`openwrt/openwrt`，qualcommax/ipq50xx）构建，只改 DTS 开启双频 WiFi，**内核 `.config.set` 与官方 snapshots 完全一致**，所以 can 直接使用官方 `apk` 源（含官方按 vermagic 分目录的 kmod 源）。
 
-## 设计原则
+## 为什么能沿用官方 kmod 源（25.12+ apk）
 
-1. **紧跟主线**：每次 Actions 构建读取官方 `version.buildinfo` / `config.buildinfo` / `feeds.buildinfo`，checkout 对应 commit 并锁定 feeds；不 fork 整棵源码树。
-2. **只改 DTS**：`patches/001-enable-wifi-rax3000q.patch` 仅启用 `&q6v5_wcss` / `&wifi` / `&wifi1`，在 `0:art` 分区加 NVMEM caldata 单元（2.4G `0x1000`、5G `0x26800`，各 128 KiB），并补齐原厂 Q6/WiFi 保留 DDR 窗口。
-3. **校准数据来自本机 ART**：开机由 NVMEM 直读，不再依赖预置的 `cal-ahb-*.bin`，sysupgrade 后也不会丢失。
-4. **板级数据来自原厂 BDF**：`board-cmcc_rax3000q.ipq5018` / `.qcn6122` 由原厂 `wifi_fw` 分区的 `bdwlan.b24` / `bdwlan.b60` 生成，固定 commit + SHA256 校验后注册为 `ipq-wifi-cmcc_rax3000q`。
-5. **vermagic 对齐**：`.config` 以官方 `config.buildinfo` 为基底，只增删设备/用户包选项，不动任何内核符号；构建末尾自动校验 `kmod-ath11k` 的 vermagic 存在于官方 `kmods/` 目录。
+自 25.12 起 apk 把 kmod 放在 `targets/<board>/kmods/<LINUX_VERSION>-<LINUX_RELEASE>-<LINUX_VERMAGIC>/packages.adb`，vermagic 必须逐字节相同。而 `include/kernel-defaults.mk` 里：
+
+```
+grep '=[ym]' $(LINUX_DIR)/.config.set | LC_ALL=C sort | md5 > $(LINUX_DIR)/.vermagic
+```
+
+`.config.set` = target 内核配置 + `CONFIG_KERNEL_*` + `package-metadata.pl kconfig` 根据**所有 `CONFIG_PACKAGE_*` 选中包**注入的 `Kernel-Config`。
+
+因此本配方的关键约束：
+
+- **`.config` 中不新增/删除任何 `CONFIG_PACKAGE_*`**（官方 `config.buildinfo` 原有的 6 条保持原样），`CONFIG_BUILDBOT=y` 保留；
+- 只替换 `CONFIG_TARGET_*` 设备选择行（构建系统变量，不进内核 `.config.set`）；
+- 只打 DTS 补丁（DTS 不进 `.config.set`）；
+- `ath11k-firmware-ipq5018-qcn6122` 与 `ipq-wifi-cmcc_rax3000q` 都是**纯固件包，没有 `Kernel-Config`**，在 `DEVICE_PACKAGES` 中加入不影响 vermagic；
+- Workflow 末尾硬性校验编译出的 `.vermagic` 出现在官方 `kmods/` 目录中，不一致即失败。
+
+`zram-swap` 依赖 `kmod-zram`（会带 `CONFIG_ZRAM=m`），所以**不编进镜像**，刷机后直接从官方源 `apk add zram-swap`，由官方 kmods 源提供匹配的 kmod-zram。
+
+## 其他改动
+
+- `patches/001-enable-wifi-rax3000q.patch`：启用 `&q6v5_wcss` / `&wifi` / `&wifi1`，在 `0:art` 加 NVMEM caldata 单元（2.4G `0x1000`、5G `0x26800`，各 128 KiB），补齐原厂 Q6/WiFi 保留 DDR 窗口。
+- 校准数据开机由 NVMEM 直读本机 ART，不依赖预置 `cal-ahb-*.bin`，sysupgrade 后不丢。
+- 板级数据 `board-cmcc_rax3000q.ipq5018` / `.qcn6122` 由原厂 `wifi_fw` 分区的 `bdwlan.b24` / `bdwlan.b60` 生成，固定 commit + SHA256 校验。
 
 ## 使用
 
-在 GitHub Actions 手动触发 `Build OpenWrt mainline for CMCC RAX3000Q (WiFi enabled)`：
+GitHub Actions 手动触发 `Build OpenWrt mainline for CMCC RAX3000Q (WiFi enabled)`：
 
-- 留空 `openwrt_ref`：自动跟随当期官方 snapshots（默认）。
-- 填 commit hash：固定到某次主线构建。
+- `openwrt_ref` 留空：跟随当期官方 snapshots（默认）；填 commit 可固定版本。
 
 产物在 Artifacts 中，取 `*-squashfs-factory.ubi`（首次刷机）或 `*-squashfs-sysupgrade.bin`（从 OpenWrt 升级）。
 
 ## 刷机（原厂 U-Boot）
 
-机器保持原厂 U-Boot / MIBIB / ART，不换引导链。PC 设 `192.168.10.19/24`，TFTP 根目录放 `factory.ubi`，串口 115200n8 进 `IPQ5018#`：
-
-```
-tftpboot 0x44000000 <factory.ubi>
-flash rootfs
-reset
-```
-
-或等价的分步写法：
+保持原厂 U-Boot / MIBIB / ART，不换引导链。PC 设 `192.168.10.19/24`，TFTP 根目录放 `factory.ubi`，串口 115200n8 进 `IPQ5018#`：
 
 ```
 tftpboot 0x44000000 <factory.ubi>
@@ -38,29 +47,30 @@ nand write 0x44000000 0x900000 0x1140000
 reset
 ```
 
-启动后默认 `192.168.10.1`，root 无密码。因本机 ART 开头全 `ff`（MAC 无效），需写回：
+启动后默认 `192.168.10.1`，root 无密码。写回原厂 MAC（本机 ART 开头全 `ff`）：
 
 ```
 uci set network.lan.macaddr='04:4F:7A:77:AF:91'
 uci set network.wan.macaddr='04:4F:7A:87:AF:91'
 uci commit network && /etc/init.d/network restart
+apk update && apk add zram-swap luci
 ```
 
-无线 MAC 按 `uci show wireless` 的实际节点设 `04:4F:7A:97:AF:91`（2.4G）与 `04:4F:7A:A7:AF:91`（5G）。
+无线 MAC 按 `uci show wireless` 实际节点设 `04:4F:7A:97:AF:91`（2.4G）与 `04:4F:7A:A7:AF:91`（5G）。
 
 ## 已知风险
 
-256 MiB 内存跑主线 ath11k 是社区组合（主线 DTS 因此默认禁用 WiFi）。本配方加了 `zram-swap`，并沿用主线 `fw-memory-mode = <1>` / `coherent_pool=2M`。若实测出现 OOM 或 ath11k 崩溃，可把 `patches/001-enable-wifi-rax3000q.patch` 中的 `fw-memory-mode` 改为 `<2>`，并把 `chosen.bootargs-append` 的 `coherent_pool=2M` 改为 `512K`（Quens 256m 分组在本机已验证的组合），再重新构建。
+256 MiB 内存跑主线 ath11k 是社区组合（主线 DTS 因此默认禁用 WiFi）。本配方沿用主线 `fw-memory-mode = <1>` / `coherent_pool=2M`，装 `zram-swap` 作 OOM 缓冲。若实测 OOM 或 ath11k 崩溃，可把补丁中的 `fw-memory-mode` 改为 `<2>`、`coherent_pool=2M` 改为 `512K`（Quens 256m 分组在本机已验证），重新构建——这两项都在 DTS 中，不影响 vermagic。
 
 ## 文件说明
 
 | 路径 | 作用 |
 | --- | --- |
 | `patches/001-enable-wifi-rax3000q.patch` | DTS 启用 WiFi + ART NVMEM caldata + 保留内存 |
-| `config.seed` | 在官方 `config.buildinfo` 之上追加的设备/用户包选项 |
-| `diy.sh` | 打补丁 + 下载校验原厂 BDF + 注册 `ipq-wifi-cmcc_rax3000q` |
-| `board-files/SHA256SUMS` | BDF 文件校验值 |
-| `.github/workflows/build.yml` | Actions 构建与 vermagic 校验 |
+| `config.seed` | 仅设备选择替换，不含 `CONFIG_PACKAGE_*` |
+| `diy.sh` | 打补丁 + 校验原厂 BDF + 注册纯固件包 |
+| `board-files/SHA256SUMS` | BDF 校验值 |
+| `.github/workflows/build.yml` | Actions 构建与 vermagic 硬校验 |
 
 ## 参考
 
