@@ -83,16 +83,21 @@ jobs:
           cd openwrt
           # Keep ALL official CONFIG_PACKAGE_* lines, CONFIG_BUILDBOT=y,
           # CONFIG_TARGET_MULTI_PROFILE=y and CONFIG_TARGET_ALL_PROFILES=y
-          # verbatim. Only drop other devices' selection lines so a single
-          # device image is built while .config.set / vermagic stay identical.
+          # verbatim. Only drop other devices' selection lines and disable
+          # SDK / ImageBuilder / toolchain tarballs (build-system options that
+          # do not enter .config.set / vermagic).
           python3 - <<'PY'
           import os
           keep = 'CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q'
+          disable = {
+              'CONFIG_SDK', 'CONFIG_SDK_LLVM_BPF',
+              'CONFIG_IB', 'CONFIG_MAKE_TOOLCHAIN',
+          }
           src = os.path.join(os.environ['GITHUB_WORKSPACE'], 'config.buildinfo')
           out = []
           for line in open(src).read().splitlines():
-              if line.startswith('CONFIG_TARGET_DEVICE_') and not line.startswith(keep + '='):
-                  name = line.split('=', 1)[0]
+              name = line.split('=', 1)[0]
+              if (line.startswith('CONFIG_TARGET_DEVICE_') and not line.startswith(keep + '=')) or name in disable:
                   out.append('# ' + name + ' is not set')
               else:
                   out.append(line)
@@ -112,6 +117,7 @@ jobs:
                <(grep '^CONFIG_PACKAGE_' .config | sort) || {
             echo 'WARNING: CONFIG_PACKAGE_* diverged from official config; restoring full official config.buildinfo'
             cp "$GITHUB_WORKSPACE/config.buildinfo" .config
+            sed -i -E 's/^CONFIG_(SDK|SDK_LLVM_BPF|IB|MAKE_TOOLCHAIN)=y$/# CONFIG_\1 is not set/' .config
             make defconfig
             echo '--- restored config ---'
             grep '^CONFIG_PACKAGE_' .config
@@ -120,13 +126,13 @@ jobs:
       - name: Download sources
         run: |
           cd openwrt
-          make download -j8
+          make download -j8 TARGET_DEVICES=cmcc_rax3000q
           find dl -size -1024c -delete
 
       - name: Compile
         run: |
           cd openwrt
-          make -j$(nproc) || make -j1 V=s
+          make -j$(nproc) TARGET_DEVICES=cmcc_rax3000q || make -j1 V=s TARGET_DEVICES=cmcc_rax3000q
 
       - name: Verify vermagic matches official kmods feed
         run: |
@@ -149,7 +155,7 @@ jobs:
         with:
           name: openwrt-rax3000q-mainline-wifi-${{ env.OPENWRT_REF }}
           path: |
-            openwrt/bin/targets/qualcommax/ipq50xx/*.ubi
-            openwrt/bin/targets/qualcommax/ipq50xx/*sysupgrade.bin
+            openwrt/bin/targets/qualcommax/ipq50xx/*cmcc_rax3000q*.ubi
+            openwrt/bin/targets/qualcommax/ipq50xx/*cmcc_rax3000q*sysupgrade.bin
             openwrt/bin/targets/qualcommax/ipq50xx/sha256sums
             openwrt/bin/targets/qualcommax/ipq50xx/config.buildinfo
