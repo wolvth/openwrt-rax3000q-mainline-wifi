@@ -104,6 +104,18 @@ jobs:
           echo '--- key config ---'
           grep -E '^CONFIG_(BUILDBOT|TARGET_PROFILE|TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q)' .config
           grep '^CONFIG_PACKAGE_' .config
+          # Guarantee the CONFIG_PACKAGE_* set matches the official buildinfo
+          # exactly (any package difference changes .config.set / vermagic).
+          # If narrowing devices altered the package set, fall back to the
+          # unmodified official config.buildinfo so vermagic stays aligned.
+          diff <(grep '^CONFIG_PACKAGE_' "$GITHUB_WORKSPACE/config.buildinfo" | sort) \
+               <(grep '^CONFIG_PACKAGE_' .config | sort) || {
+            echo 'WARNING: CONFIG_PACKAGE_* diverged from official config; restoring full official config.buildinfo'
+            cp "$GITHUB_WORKSPACE/config.buildinfo" .config
+            make defconfig
+            echo '--- restored config ---'
+            grep '^CONFIG_PACKAGE_' .config
+          }
 
       - name: Download sources
         run: |
@@ -124,7 +136,7 @@ jobs:
           echo "Built vermagic: $VERMAGIC"
           echo '--- official kmods directories ---'
           curl -fsSL "$SNAPSHOT_BASE/kmods/" -o /tmp/kmods.html
-          grep -oE '[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-[0-9a-f]{32}/' /tmp/kmods.html | tail -10
+          grep -oE '[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-[0-9a-f]{32}/' /tmp/kmods.html | tail -10 || true
           if grep -qE -- "-${VERMAGIC}/" /tmp/kmods.html; then
             echo "OK: vermagic $VERMAGIC exists in official snapshots kmods feed"
           else
